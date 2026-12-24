@@ -4,6 +4,7 @@ from datetime import timedelta
 from uuid import uuid4
 
 from homeassistant.config_entries import ( ConfigFlow, SOURCE_REAUTH, SOURCE_RECONFIGURE )
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.selector import selector
 from homeassistant.helpers import translation
 from py_uconnect import BRANDS as UCONNECT_BRANDS, AuthenticationError as UconnectAuthError
@@ -60,7 +61,8 @@ from .client.leapmotor.const import (
 from .client.psa.const import (
     MOBILE_APPS,
     MQTT_REFRESH_TOKEN_TTL,
-    OAUTH_CODE_URL
+    OAUTH_CODE_URL,
+    OAUTH_GET_TOKEN_QUERY_PARAMS
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -404,23 +406,31 @@ class StellantisVehiclesConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
     async def async_step_oauth_manual(self, user_input=None):
+        redirect_uri = self.stellantis.replace_placeholders(OAUTH_GET_TOKEN_QUERY_PARAMS["redirect_uri"])
         if user_input is None:
             errors = self.errors
             self.errors = {}
             oauth_link = f"[{self.data[FIELD_MOBILE_APP]}]({self.stellantis.get_oauth_url()})"
             oauth_label = self.get_translation("component.stellantis_vehicles.config.step.oauth_manual.data.oauth_code").replace(" ", "_").upper()
-            oauth_devtools = f"\n\n>***://oauth2redirect...?code=`{oauth_label}`&scope=openid..."
+            oauth_devtools = f"\n\n`{redirect_uri}?code={oauth_label}&scope=openid...`"
             return self.async_show_form(step_id="oauth_manual", data_schema=OAUTH_MANUAL_SCHEMA, description_placeholders={"oauth_link": oauth_link, "oauth_label": oauth_label, "oauth_devtools": oauth_devtools}, errors=errors)
 
-        self.stellantis.save_config({"oauth_code": extract_oauth_code(user_input[FIELD_OAUTH_CODE])})
-        return await self.async_step_get_access_token()
+        code = extract_oauth_code(user_input[FIELD_OAUTH_CODE], redirect_uri)
+        if not code:
+            self.errors[FIELD_OAUTH_CODE] = "invalid_oauth_redirect"
+            return await self.async_step_oauth_manual()
+        self.stellantis.save_config({"oauth_code": code})
+        return await self.async_step_get_access_token(manual=True)
 
 
-    async def async_step_get_access_token(self, user_input=None):
+    async def async_step_get_access_token(self, user_input=None, *, manual=False):
         if user_input is None:
             try:
                 token_request = await self.stellantis.get_access_token()
             except Exception as e:
+                if manual and isinstance(e, ConfigEntryAuthFailed):
+                    self.errors[FIELD_OAUTH_CODE] = "oauth_code_rejected"
+                    return await self.async_step_oauth_manual()
                 message = self.get_error_message("get_access_token", e)
                 if self.source == SOURCE_RECONFIGURE:
                     return self.async_abort(reason=message)
