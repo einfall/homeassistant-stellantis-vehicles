@@ -14,6 +14,7 @@ import random
 from typing import Any
 
 from homeassistant.core import ( HomeAssistant, HassJob)
+from homeassistant.config_entries import SOURCE_REAUTH
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.util.ssl import client_context
@@ -22,6 +23,7 @@ from homeassistant.util.ssl import client_context
 # connect_mqtt() (see the commented line there).
 # from homeassistant.util.ssl import client_context, client_context_no_verify
 
+from . import local_login
 from .coordinator import PsaVehicleCoordinator
 from ...interfaces import VehiclesClient
 from ...client_base import BaseVehiclesClient
@@ -420,6 +422,7 @@ class StellantisVehicles(StellantisOauth, VehiclesClient):
         self._mqtt_lock = asyncio.Lock()
         # Refresh token rejected with invalid_grant; queued callers fail fast.
         self._oauth_rejected_refresh_token = None
+        self._local_login_after = None
 
         self._oauth_token_scheduled = None
         self._mqtt_token_scheduled = None
@@ -592,12 +595,46 @@ class StellantisVehicles(StellantisOauth, VehiclesClient):
                 await self._refresh_oauth_token_request()
             except ConfigEntryAuthFailed:
                 self._oauth_rejected_refresh_token = refresh_token
-                raise
+                if not self.get_config(local_login.FIELD) or not await self._recover_local_login():
+                    raise
             # A 401 can replace the token before its timer (or a pending retry)
             # fires. A scheduled refresh clears its own timer and re-arms above.
             if self._oauth_token_scheduled is not None:
                 self._oauth_token_retry = 0
                 self._schedule_oauth_refresh(self._oauth_refresh_at())
+
+    async def _recover_local_login(self) -> bool:
+        """Only run under the account refresh lock. Never retry a password in a loop."""
+        now = get_datetime()
+        if self._shutting_down or (self._local_login_after and now < self._local_login_after):
+            return False
+        self._local_login_after = now + timedelta(minutes=30)
+        try:
+            oauth = await local_login.validated_tokens(self)
+        except Exception:
+            _LOGGER.warning("Local MyDS sign-in unavailable. Use manual reauthentication")
+            return False
+        if self._shutting_down:
+            return False
+        self.update_stored_config("oauth", oauth)
+        self.save_config({"oauth": oauth})
+        self._oauth_rejected_refresh_token = None
+        _LOGGER.info("MyDS sign-in restored using the local app")
+        for flow in self._entry.async_get_active_flows(self._hass, {SOURCE_REAUTH}):
+            self._hass.config_entries.flow.async_abort(flow["flow_id"])
+        for coordinator in self._coordinator_dict.values():
+            if not coordinator.last_update_success:
+                self._hass.async_create_task(coordinator.async_request_refresh())
+        return True
+
+    async def test_local_login(self) -> bool:
+        """Explicit opt-in from reconfigure. Keep the existing grant until verified."""
+        async with self._oauth_refresh_lock:
+            if not await self._recover_local_login():
+                return False
+            self._oauth_token_retry = 0
+            self._schedule_oauth_refresh(self._oauth_refresh_at())
+            return True
 
     @rate_limit(6, 1800) # 6 per 30 min
     async def _refresh_oauth_token_request(self) -> None:
@@ -791,6 +828,15 @@ class StellantisVehicles(StellantisOauth, VehiclesClient):
             _LOGGER.error("MQTT authentication error. To enable remote commands again please reconfigure the integration")
             return
         except ConfigEntryAuthFailed as err:
+            if self.get_config(local_login.FIELD) and self._oauth_rejected_refresh_token is not None:
+                # The OAuth grant failed, not the MQTT device registration.
+                next_run = get_datetime() + timedelta(minutes=30)
+                if not self._shutting_down:
+                    job = HassJob(self.scheduled_mqtt_token_refresh, f"{DOMAIN} retry MQTT after OAuth", cancel_on_shutdown=True)
+                    self._mqtt_token_scheduled = async_track_point_in_time(self._hass, job, next_run)
+                    if self._entry is not None:
+                        self._entry.async_start_reauth(self._hass)
+                return
             # OTP material missing or rejected (get_otp_code, the OTP token
             # request): nothing to retry, the entry has to be reconfigured.
             self._mqtt_token_retry = 0

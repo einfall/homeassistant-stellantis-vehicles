@@ -1,0 +1,17 @@
+name: MyDS Local Login
+version: "0.1.0"
+slug: myds_login
+description: Local sign-in for one MyDS Germany account, initiated by Home Assistant
+url: https://github.com/einfall/homeassistant-stellantis-vehicles/tree/feature/myds-local-login/myds_login
+arch:
+  - amd64
+startup: services
+boot: manual
+init: false
+stdin: true
+options:
+  email: ""
+  password: ""
+schema:
+  email: str
+  password: password

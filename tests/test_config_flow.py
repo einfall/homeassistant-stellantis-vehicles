@@ -155,6 +155,34 @@ async def test_myds_manual_reauth_retries_with_fresh_callback(hass):
     assert "oauth_code" not in entry.data
 
 
+async def test_local_reconfigure_requires_success_and_preserves_new_grant(hass):
+    from custom_components.stellantis_vehicles.client.psa.client import StellantisVehicles
+    entry = MockConfigEntry(domain=DOMAIN, version=INTEGRATION_VERSION, unique_id="AP-1_MyDS_DE", data={
+        "mobile_app": "MyDS", "country_code": "DE", "customer_id": "AP-1", "remote_commands": False,
+        "oauth": {"access_token": "old"}})
+    entry.add_to_hass(hass)
+    sv = entry.runtime_data = StellantisVehicles(hass)
+    sv.set_entry(entry)
+    result = await entry.start_reconfigure_flow(hass)
+    result = await _configure(hass, result, {"reconfigure": "myds_local_login"})
+    assert result["step_id"] == "myds_local_login"
+    enabled = {"myds_local_login": True}
+    with patch.object(sv, "test_local_login", return_value=False):
+        result = await _configure(hass, result, enabled)
+        assert result["errors"]["base"] == "myds_local_failed"
+        assert "myds_local_login" not in entry.data
+
+    async def succeed():
+        sv.update_stored_config("oauth", {"access_token": "new"})
+        return True
+
+    with patch.object(sv, "test_local_login", succeed):
+        result = await _configure(hass, result, enabled)
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data["oauth"]["access_token"] == "new"
+    assert entry.data["myds_local_login"]
+
+
 async def test_psa_reconfigure_offers_its_menu(hass):
     entry = MockConfigEntry(domain=DOMAIN, version=INTEGRATION_VERSION, unique_id="AP-1_MyPeugeot_IT", data={"mobile_app": "MyPeugeot", "country_code": "IT", "customer_id": "AP-1"})
     entry.add_to_hass(hass)

@@ -53,6 +53,12 @@
       "reauth_confirm": {
         "description": "You need to re-authenticate to use this integration"
       },
+      "myds_local_login": {
+        "description": "MyDS Germany only. Enter credentials only in the **MyDS Local Login** app and start it. Checking the box tests a real sign-in immediately. Home Assistant replaces tokens only after matching a known vehicle. If the refresh token is rejected, the app can retry at most once every 30 minutes. Uncheck to disable. Remove stored credentials separately in the app.",
+        "data": {
+          "myds_local_login": "Test and enable automatic local sign-in"
+        }
+      },
       "reconfigure": {
         "data": {
           "reconfigure": "Reconfigure"
@@ -78,6 +84,7 @@
     },
     "error": {
       "get_oauth_code": "Get oauth code error",
+      "myds_local_failed": "Could not verify a known vehicle. Check the local app and your MyDS account. Wait 30 minutes after a login attempt.",
       "invalid_oauth_redirect": "Use the final oauth2redirect URL shown in the example. OAuthProxy.jsp is an intermediate step.",
       "oauth_code_rejected": "Stellantis rejected the code. Use the login link to start again and paste the new code immediately.",
       "get_access_token": "Get access token error",
@@ -501,6 +508,7 @@
     "reconfigure": {
       "options": {
         "oauth": "Re-authenticate your account",
+          "myds_local_login": "MyDS automatic local sign-in",
         "remote_commands": "Configure remote commands (E-remote or Connect Plus required)",
         "options": "Global preferences"
       }
