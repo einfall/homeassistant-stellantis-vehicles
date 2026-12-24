@@ -26,7 +26,7 @@
         }
       },
       "oauth_manual": {
-        "description": "Follow this steps from **desktop browser**:\n\n1. go to {oauth_link} login page;\n2. open the browser **DevTools** (F12) and go to **Network** tab;\n3. login to your account and click the last confirm button;\n4. from **Network** tab find above request and copy the **{oauth_label}**;{oauth_devtools}",
+        "description": "1. Open {oauth_link} in a desktop browser.\n2. Press F12, select **Network** and enable **Preserve log** or **Keep log**.\n3. Sign in and click **Continue** or **Confirm**.\n4. Copy the full **Location** value from the final redirect as shown below or just the **{oauth_label}**. Paste it here immediately.{oauth_devtools}",
         "data": {
           "oauth_code": "OAuth code"
         }
@@ -78,6 +78,8 @@
     },
     "error": {
       "get_oauth_code": "Get oauth code error",
+      "invalid_oauth_redirect": "Use the final oauth2redirect URL shown in the example. OAuthProxy.jsp is an intermediate step.",
+      "oauth_code_rejected": "Stellantis rejected the code. Use the login link to start again and paste the new code immediately.",
       "get_access_token": "Get access token error",
       "get_user_info": "Get user info error",
       "missing_user_info": "Missing user info error",

@@ -60,9 +60,12 @@ its URL in the "Login service URL" field of the config flow's remote-login step 
 default one.
 
 ### Manual
-<details><summary><b>Using browser console</b></summary>
+<details><summary><b>Using the browser's Network tab</b></summary>
 
-As described on config flow, please get the right code from the mobile app redirect like this example (Chrome browser):
+1. Follow the login link in Home Assistant. Open the **Network** tab in the developer tools and enable **Preserve log** or **Keep log**.
+2. Sign in and click the final **Continue** or **Confirm** button.
+3. Open the last redirect response and check its **Location** header. It should match the app and country shown in Home Assistant, for example `mymdssdk://oauth2redirect/de?code=EXAMPLE&scope=openid` for MyDS in Germany. The earlier `OAuthProxy.jsp` request may contain a different code.
+4. Paste the full Location value or just the code into Home Assistant immediately. If the code is rejected, get a fresh one using the login link. Never share real redirect URLs or codes in issue reports.
 
 ![Oauth2](../images/oauth2-code.png)
 

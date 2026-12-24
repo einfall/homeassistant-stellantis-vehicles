@@ -25,7 +25,7 @@
         }
       },
       "oauth_manual": {
-        "description": "Führen Sie diese Schritte im **Desktop-Browser** aus:\n\n1. Gehen Sie zur Anmeldeseite {oauth_link};\n2. Öffnen Sie den Browser **DevTools** (F12) und wechseln Sie zur Registerkarte **Netzwerk**;\n3. Melden Sie sich bei Ihrem Konto an und klicken Sie auf die letzte Schaltfläche „Bestätigen“;\n4. Suchen Sie in der Registerkarte **Netzwerk** die obige Anfrage und kopieren Sie die **{oauth_label}**;{oauth_devtools}",
+        "description": "1. Öffnen Sie {oauth_link} im Desktop-Browser.\n2. Öffnen Sie mit F12 den Reiter **Netzwerk** und aktivieren Sie **Protokoll beibehalten**.\n3. Melden Sie sich an und klicken Sie auf **Weiter** oder **Bestätigen**.\n4. Kopieren Sie aus der letzten Weiterleitung den vollständigen **Location**-Wert wie unten gezeigt oder nur den **{oauth_label}**. Fügen Sie ihn sofort hier ein.{oauth_devtools}",
         "data": {
           "oauth_code": "OAuth code"
         }
@@ -60,6 +60,8 @@
     },
     "error": {
       "get_oauth_code": "Fehler beim Abrufen des OAuth-Codes",
+      "invalid_oauth_redirect": "Verwenden Sie die letzte Weiterleitung mit oauth2redirect wie im Beispiel. OAuthProxy.jsp ist ein Zwischenschritt.",
+      "oauth_code_rejected": "Stellantis hat den Code abgelehnt. Starten Sie über den Anmeldelink einen neuen Versuch und fügen Sie den neuen Code sofort ein.",
       "get_access_token": "Fehler beim Abrufen des Zugriffstokens",
       "get_user_info": "Fehler beim Abrufen der Benutzerinformationen",
       "missing_user_info": "Fehler: Fehlende Benutzerinformationen",

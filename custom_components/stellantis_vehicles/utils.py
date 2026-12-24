@@ -8,6 +8,7 @@ from functools import wraps
 import re
 import weakref
 from typing import Any, Dict
+from urllib.parse import parse_qs
 
 from homeassistant.util import dt
 
@@ -86,16 +87,24 @@ def date_from_pt_string(pt_string, start_date=None):
 def vehicle_removed_issue_id(vin:str) -> str:
     return f"vehicle_removed_{vin}"
 
-def extract_oauth_code(value:str) -> str:
-    """Return only the authorization code.
+def extract_oauth_code(value: str, redirect_uri: str) -> str | None:
+    """Accept the final app redirect or a pasted code, never a proxy URL."""
+    value = re.sub(r"^location:\s*", "", value.strip(), flags=re.IGNORECASE)
+    if "://" in value:
+        target, _, value = value.partition("?")
+        if target != redirect_uri:
+            return None
+    elif not value.startswith(("?", "code=", "error=", "state=", "scope=")):
+        # A bare code may include base64 padding and literal plus signs.
+        if re.fullmatch(r"[^=&]+={0,2}", value.partition("&")[0]):
+            value = "code=" + value.replace("+", "%2B")
 
-    Users paste the redirect URL, `code=...&scope=...` or `<code>&scope=...`;
-    a stray `scope` makes the token endpoint reject the request. The code is
-    returned as pasted (still percent-encoded), as it goes into a query string.
-    """
-    value = value.strip()
-    match = re.search(r"(?:^|[?&])code=([^&#\s]+)", value)
-    return match.group(1) if match else value.split("&", 1)[0]
+    # aiohttp encodes the token POST as form data, so decode the query once.
+    params = parse_qs(value.removeprefix("?").partition("#")[0], keep_blank_values=True)
+    codes = params.get("code", [])
+    if "error" in params or len(codes) != 1 or not codes[0] or re.search(r"\s", codes[0]):
+        return None
+    return codes[0]
 
 def resolve_mqtt_resp_data_error(service:str | None, resp_data:dict[str, Any], default:str) -> str:
     """ Failure reason from the resp_data of an MQTT command response, or default when it has none. """

@@ -3,10 +3,12 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.stellantis_vehicles.const import DOMAIN, INTEGRATION_VERSION
+from custom_components.stellantis_vehicles.utils import extract_oauth_code
 
 from . import uconnect_fakes as uc
 from .leapmotor_fakes import FakeCloud as LeapmotorCloud, make_certificate
@@ -95,6 +97,62 @@ async def test_psa_reauth_asks_for_a_new_login(hass):
     assert result["step_id"] == "reauth_confirm"
     result = await _configure(hass, result, {})
     assert result["step_id"] == "oauth_mode"
+
+
+@pytest.mark.parametrize(("value", "code"), [
+    (" raw+code ", "raw+code"),
+    ("raw+code==&scope=openid", "raw+code=="),
+    ("abc&scope=openid", "abc"),
+    ("code=abc&scope=openid", "abc"),
+    ("?state=test&code=abc", "abc"),
+    ("Location: mymdssdk://oauth2redirect/de?code=a%2Bb%252F&scope=openid", "a+b%2F"),
+    ("mymdssdk://oauth2redirect/de?error=access_denied", None),
+    ("mymdssdk://oauth2redirect/de?code=one&code=two", None),
+    ("mymdssdk://oauth2redirect/fr?code=other", None),
+    ("mymap://oauth2redirect/de?code=other", None),
+    ("code=&scope=openid", None),
+    ("  ", None),
+])
+def test_manual_oauth_input(value, code):
+    assert extract_oauth_code(value, "mymdssdk://oauth2redirect/de") == code
+
+
+async def test_myds_manual_reauth_retries_with_fresh_callback(hass):
+    entry = MockConfigEntry(domain=DOMAIN, version=INTEGRATION_VERSION, unique_id="AP-1_MyDS_DE", data={
+        "mobile_app": "MyDS", "country_code": "DE", "customer_id": "AP-1", "remote_commands": False,
+        "oauth": {"access_token": "a", "refresh_token": "r", "expires_in": dt_util.utcnow().isoformat()}})
+    entry.add_to_hass(hass)
+    result = await entry.start_reauth_flow(hass)
+    result = await _configure(hass, result, {})
+    result = await _configure(hass, result, {"oauth_manual_mode": True})
+    assert result["step_id"] == "oauth_manual"
+    assert "mymdssdk://oauth2redirect/de" in result["description_placeholders"]["oauth_devtools"]
+    with patch(f"{PSA_OAUTH}.make_http_request", side_effect=[
+        ConfigEntryAuthFailed("invalid_grant"),
+        {"access_token": "new", "refresh_token": "rotated", "expires_in": 3600},
+    ]) as request:
+        proxy = "https://idpcvs.driveds.com/am/oauth2c/OAuthProxy.jsp?code=intermediate&state=test"
+        result = await _configure(hass, result, {"oauth_code": proxy})
+        assert result["step_id"] == "oauth_manual"
+        assert result["errors"] == {"oauth_code": "invalid_oauth_redirect"}
+        request.assert_not_awaited()
+
+        result = await _configure(hass, result, {"oauth_code": "expired"})
+        assert result["step_id"] == "oauth_manual"
+        assert result["errors"] == {"oauth_code": "oauth_code_rejected"}
+        assert request.await_count == 1
+        assert entry.data["oauth"]["refresh_token"] == "r"
+
+        callback = "mymdssdk://oauth2redirect/de?code=fresh%2Bcode&scope=openid"
+        result = await _configure(hass, result, {"oauth_code": callback})
+        assert result["step_id"] == "get_access_token"
+        assert request.await_count == 2
+        assert request.await_args.kwargs["data"]["code"] == "fresh+code"
+    result = await _configure(hass, result, {"remote_commands": False})
+    result = await _configure(hass, result, OPTIONS)
+    assert result["reason"] == "reauth_successful"
+    assert entry.data["oauth"]["refresh_token"] == "rotated"
+    assert "oauth_code" not in entry.data
 
 
 async def test_psa_reconfigure_offers_its_menu(hass):
