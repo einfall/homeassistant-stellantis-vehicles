@@ -52,6 +52,12 @@
       "reauth_confirm": {
         "description": "Sie müssen sich erneut authentifizieren, um diese Integration zu verwenden"
       },
+      "myds_local_login": {
+        "description": "Für MyDS Deutschland. Hinterlegen Sie E-Mail und Passwort nur in der lokalen App **MyDS Local Login** und starten Sie diese. Mit gesetztem Häkchen wird sofort eine echte Anmeldung getestet. Erst wenn ein bekanntes Fahrzeug gefunden wurde, übernimmt Home Assistant die neuen Tokens. Bei einer Ablehnung des Refresh-Tokens versucht die App höchstens einmal in 30 Minuten eine Anmeldung. Ohne Häkchen wird die Funktion deaktiviert. Entfernen Sie gespeicherte Zugangsdaten bei Bedarf separat in der App.",
+        "data": {
+          "myds_local_login": "Lokale Anmeldung testen und automatisch wiederholen"
+        }
+      },
       "reconfigure": {
         "data": {
           "reconfigure": "Neu konfigurieren"
@@ -60,6 +66,7 @@
     },
     "error": {
       "get_oauth_code": "Fehler beim Abrufen des OAuth-Codes",
+      "myds_local_failed": "Keine bestätigte Anmeldung für ein bekanntes Fahrzeug. Prüfen Sie die lokale App und Ihr MyDS-Konto. Warten Sie nach einem Anmeldeversuch 30 Minuten.",
       "invalid_oauth_redirect": "Verwenden Sie die letzte Weiterleitung mit oauth2redirect wie im Beispiel. OAuthProxy.jsp ist ein Zwischenschritt.",
       "oauth_code_rejected": "Stellantis hat den Code abgelehnt. Starten Sie über den Anmeldelink einen neuen Versuch und fügen Sie den neuen Code sofort ein.",
       "get_access_token": "Fehler beim Abrufen des Zugriffstokens",
@@ -449,6 +456,7 @@
     "reconfigure": {
       "options": {
         "oauth": "Konto erneut authentifizieren",
+          "myds_local_login": "MyDS – automatische lokale Anmeldung",
         "remote_commands": "Fernbefehle konfigurieren (E-Remote oder Connect Plus erforderlich)",
         "options": "Globale Einstellungen"
       }

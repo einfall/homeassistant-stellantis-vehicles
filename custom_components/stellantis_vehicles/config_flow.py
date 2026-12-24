@@ -15,6 +15,7 @@ from homeassistant.const import (
 
 from .utils import extract_oauth_code, get_datetime, log_call
 from .client.psa.client import StellantisOauth
+from .client.psa import local_login
 from .client.leapmotor.client import LeapmotorVehicles
 from .client.leapmotor.api import LeapmotorAuthError, LeapmotorCertificateError
 from .client.uconnect.client import UconnectVehicles
@@ -166,9 +167,13 @@ def OPTIONS_SCHEMA(reconfig=None):
         schema[vol.Required(FIELD_MQTT_LIVE_UPDATES, default=defaults[FIELD_MQTT_LIVE_UPDATES])] = bool
     return vol.Schema(schema)
 
-RECONFIGURE_SCHEMA = vol.Schema({
-    vol.Required(FIELD_RECONFIGURE): selector({ "select": { "options": ['options', 'oauth', FIELD_REMOTE_COMMANDS], "translation_key": FIELD_RECONFIGURE } })
-})
+def RECONFIGURE_SCHEMA(data):
+    choices = ["options", "oauth", FIELD_REMOTE_COMMANDS]
+    if (data.get(FIELD_MOBILE_APP), data.get(FIELD_COUNTRY_CODE)) == ("MyDS", "DE"):
+        choices.append(local_login.FIELD)
+    return vol.Schema({
+        vol.Required(FIELD_RECONFIGURE): selector({"select": {"options": choices, "translation_key": FIELD_RECONFIGURE}})
+    })
 
 class StellantisVehiclesConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = INTEGRATION_VERSION
@@ -569,7 +574,7 @@ class StellantisVehiclesConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_ssdp()
 
         if user_input is None:
-            return self.async_show_form(step_id="reconfigure", data_schema=RECONFIGURE_SCHEMA)
+            return self.async_show_form(step_id="reconfigure", data_schema=RECONFIGURE_SCHEMA(self._get_reconfigure_entry().data))
 
         await self.init_translations()
         # ConfigEntry.runtime_data is only a type annotation, not a real
@@ -588,8 +593,30 @@ class StellantisVehiclesConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_otp()
         elif user_input[FIELD_RECONFIGURE] == "oauth":
             return await self.async_step_oauth_mode()
+        elif user_input[FIELD_RECONFIGURE] == local_login.FIELD:
+            return await self.async_step_myds_local_login()
         else:
             return await self.async_step_options()
+
+    async def async_step_myds_local_login(self, user_input=None):
+        """Test the local app explicitly before enabling unattended recovery."""
+        entry = self._get_reconfigure_entry()
+        enabled = entry.data.get(local_login.FIELD, False)
+        errors = {}
+        if user_input is not None:
+            selected = user_input[local_login.FIELD]
+            if selected and not await self.stellantis.test_local_login():
+                errors["base"] = "myds_local_failed"
+            else:
+                # Merge only this flag. The test may have just replaced the grant.
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={local_login.FIELD: selected}, reload_even_if_entry_is_unchanged=False
+                )
+        return self.async_show_form(
+            step_id=local_login.FIELD,
+            data_schema=vol.Schema({vol.Required(local_login.FIELD, default=enabled): bool}),
+            errors=errors,
+        )
 
 
     @log_call
