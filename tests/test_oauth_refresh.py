@@ -2,11 +2,14 @@
 import asyncio
 import json
 from datetime import timedelta
+from unittest.mock import Mock, patch
 
+import pytest
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
+from custom_components.stellantis_vehicles.exceptions import CommunicationError
 from custom_components.stellantis_vehicles.const import (
     DOMAIN
 )
@@ -126,6 +129,57 @@ async def test_401_path_refreshes_once_and_skips_for_late_401(hass):
     assert server["sent"] == ["r0"]
     assert session.bearers == ["Bearer a0", "Bearer a1", "Bearer a0", "Bearer a1"]
     assert entry.data["oauth"]["access_token"] == "a1"
+
+
+@pytest.mark.parametrize("old_lifetime", [10, 120])
+async def test_401_replaces_timer_even_if_old_callback_is_queued(hass, old_lifetime):
+    """A poll may replace the token with a longer or shorter lived one."""
+    sv, entry, server = _make(hass, dt_util.utcnow() + timedelta(minutes=old_lifetime))
+    del sv.make_http_request
+    sv._session = _StellantisSession(sv, server)
+    with patch(
+        "custom_components.stellantis_vehicles.client.psa.client.async_track_point_in_time",
+        side_effect=lambda *args: Mock(),
+    ) as track:
+        await sv.scheduled_oauth_token_refresh()
+        _, old_job, old_time = track.call_args.args
+        old_cancel = sv._oauth_token_scheduled
+        headers = StellantisVehicles.apply_dict_params(sv, CAR_API_HEADERS)
+        assert await sv.make_http_request("https://api.example/v1", "GET", headers) == {"ok": True}
+
+        # HA may already have queued the old job when the refresh completes.
+        await old_job.target(old_time)
+        assert server["sent"] == ["r0"]
+        old_cancel.assert_called_once_with()
+        assert track.call_count == 2
+        _, new_job, new_time = track.call_args.args
+        assert new_time == dt_util.parse_datetime(entry.data["oauth"]["expires_in"]) - timedelta(minutes=5)
+
+        await new_job.target(new_time)
+        assert server["sent"] == ["r0", "r1"]
+        assert track.call_count == 3
+        sv.reset_scheduled_oauth_token()
+
+
+async def test_recovery_before_backoff_expires_cancels_pending_retry(hass):
+    sv, entry, server = _make(hass, dt_util.utcnow() + timedelta(minutes=1))
+    with patch.object(sv, "make_http_request", side_effect=CommunicationError("503")):
+        await sv.scheduled_oauth_token_refresh()
+    assert sv._oauth_token_retry == 1
+    try:
+        await sv.refresh_oauth_token_request("a0")
+        assert sv._oauth_token_retry == 0
+        # Past the first backoff, but well before the new token is due.
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=2))
+        await hass.async_block_till_done()
+        assert server["sent"] == ["r0"]
+
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=56))
+        await hass.async_block_till_done()
+        assert server["sent"] == ["r0", "r1"]
+        assert entry.data["oauth"]["refresh_token"] == "r2"
+    finally:
+        sv.reset_scheduled_oauth_token()
 
 
 async def test_dead_refresh_token_is_sent_once_and_starts_one_reauth(hass):

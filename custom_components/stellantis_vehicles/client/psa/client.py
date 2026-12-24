@@ -509,11 +509,11 @@ class StellantisVehicles(StellantisOauth, VehiclesClient):
         await self.scheduled_oauth_token_refresh()
         await self.scheduled_mqtt_token_refresh()
 
+    def _oauth_refresh_at(self) -> datetime:
+        return datetime.fromisoformat(self.get_config("oauth")["expires_in"]) - timedelta(minutes=5)
+
     @log_call
     async def scheduled_oauth_token_refresh(self, now:datetime | None = None) -> None:
-        def get_next_run():
-            expires_in = self.get_config("oauth")["expires_in"]
-            return datetime.fromisoformat(expires_in) - timedelta(minutes=5)
         # The scheduled run is the slow retry for a rejected refresh token:
         # let it reach the server again in case the rejection was transient.
         self._oauth_rejected_refresh_token = None
@@ -521,10 +521,10 @@ class StellantisVehicles(StellantisOauth, VehiclesClient):
             if self._oauth_token_scheduled is not None:
                 self.reset_scheduled_oauth_token()
                 await self.refresh_oauth_token_request()
-            elif get_datetime() > get_next_run():
+            elif get_datetime() > self._oauth_refresh_at():
                 await self.refresh_oauth_token_request()
             self._oauth_token_retry = 0
-            next_run = get_next_run()
+            next_run = self._oauth_refresh_at()
         except CommunicationError as err:
             self._oauth_token_retry += 1
             idx = min(self._oauth_token_retry - 1, len(OAUTH_TOKEN_RETRY_BACKOFF) - 1)
@@ -556,12 +556,23 @@ class StellantisVehicles(StellantisOauth, VehiclesClient):
             # @rate_limit(6, 1800) on _refresh_oauth_token_request.
             _LOGGER.exception("Unexpected error during the OAuth token refresh, retrying in 5 minutes")
             next_run = get_datetime() + timedelta(minutes=5)
+        self._schedule_oauth_refresh(next_run)
+
+    def _schedule_oauth_refresh(self, next_run: datetime) -> None:
         if self._shutting_down:
             # Unloaded while the refresh was in flight: don't re-arm the timer.
             return
+
+        async def refresh_if_current(now: datetime) -> None:
+            # Cancelling the timer cannot recall a job already queued by HA.
+            if self._oauth_token_scheduled is cancel:
+                await self.scheduled_oauth_token_refresh(now)
+
         _LOGGER.debug("Next oauth token refresh scheduled for %s", next_run)
-        next_job = HassJob(self.scheduled_oauth_token_refresh, f"{DOMAIN} refresh oauth token: {next_run}", cancel_on_shutdown=True)
-        self._oauth_token_scheduled = async_track_point_in_time(self._hass, next_job, next_run)
+        next_job = HassJob(refresh_if_current, f"{DOMAIN} refresh oauth token: {next_run}", cancel_on_shutdown=True)
+        cancel = async_track_point_in_time(self._hass, next_job, next_run)
+        self.reset_scheduled_oauth_token()
+        self._oauth_token_scheduled = cancel
 
     @log_call
     async def refresh_oauth_token_request(self, stale_access_token: str | None = None) -> None:
@@ -582,6 +593,11 @@ class StellantisVehicles(StellantisOauth, VehiclesClient):
             except ConfigEntryAuthFailed:
                 self._oauth_rejected_refresh_token = refresh_token
                 raise
+            # A 401 can replace the token before its timer (or a pending retry)
+            # fires. A scheduled refresh clears its own timer and re-arms above.
+            if self._oauth_token_scheduled is not None:
+                self._oauth_token_retry = 0
+                self._schedule_oauth_refresh(self._oauth_refresh_at())
 
     @rate_limit(6, 1800) # 6 per 30 min
     async def _refresh_oauth_token_request(self) -> None:
